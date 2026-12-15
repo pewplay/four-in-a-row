@@ -1,8 +1,8 @@
 {
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
   "title": "Four in a Row",
-  "description": "Drop red and yellow discs and line up four in a row against a smart computer or a friend. Free classic board game to play in your browser.",
-  "about": "Four in a Row is the classic vertical strategy game for two. Players take turns dropping a disc into one of the seven columns, and the disc falls to the lowest free space. The first to line up four discs of their color horizontally, vertically or diagonally wins.\n\nPlay against the computer at three difficulty levels: Easy makes the occasional mistake, Medium thinks a few moves ahead and Hard plans deep and punishes every slip. You can also pass the device back and forth and play against a friend. Your wins, losses and draws against the computer are tracked for each difficulty, and the first move alternates between games.\n\nThe rules take seconds to learn, but setting up a double threat that your opponent cannot block takes real planning.",
+  "description": "Drop red and yellow discs and line up four in a row against a smart computer, a friend or online. Free classic board game to play in your browser.",
+  "about": "Four in a Row is the classic vertical strategy game for two. Players take turns dropping a disc into one of the seven columns, and the disc falls to the lowest free space. The first to line up four discs of their colour horizontally, vertically or diagonally wins.\n\nPlay against the computer at three difficulty levels: Easy makes the occasional mistake, Medium thinks a few moves ahead and Hard plans deep and punishes every slip. You can also pass the device back and forth and play against a friend, or play online with a code or a quick match. Red discs carry a round dot and yellow discs a square, so colour is never the only cue. Your wins, losses and draws against the computer are tracked for each difficulty, and the first move alternates between games.\n\nThe rules take seconds to learn, but setting up a double threat that your opponent cannot block takes real planning.",
   "howToPlay": "Choose a column to drop your disc; it falls to the lowest empty space. Take turns with your opponent and try to make a line of four of your discs in any direction while blocking theirs. If the board fills up with no line of four, the game is a draw.",
   "controls": [
     {
@@ -20,6 +20,14 @@
     {
       "input": "1 – 7",
       "action": "Drop in a column directly"
+    },
+    {
+      "input": "Z / Undo button",
+      "action": "Take back a move"
+    },
+    {
+      "input": "Hint button",
+      "action": "Suggest a column"
     },
     {
       "input": "Esc / P",
@@ -43,7 +51,11 @@
     },
     {
       "question": "Can two people play on the same device?",
-      "answer": "Yes. Choose 2 Players in the menu and take turns tapping the columns on the same screen."
+      "answer": "Yes. Choose 2 players in the menu and take turns tapping the columns on the same screen."
+    },
+    {
+      "question": "Can I play Four in a Row online?",
+      "answer": "Yes. Choose Online to play a friend with a code or find a quick match. Colours swap for the rematch."
     }
   ],
   "category": "Board",
@@ -52,6 +64,8 @@
     "board game",
     "strategy",
     "two player",
+    "multiplayer",
+    "online",
     "classic"
   ],
   "author": "PewPlay",

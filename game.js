@@ -1,96 +1,247 @@
-// ================================================================
-//  FOUR IN A ROW — PewPlay
-//  @bg #0e1a3a
-//  @accent #ffcc33
-//  7×6, contro il computer (minimax con potatura alfa-beta) o in due
-//  sullo stesso dispositivo. Pedine che cadono e rimbalzano.
-// ================================================================
+/* Four in a Row by PewPlay — original PewPlay game, revised.
+   Rules and computer kept from the original: 7 columns by 6 rows,
+   red moves first, discs fall to the lowest free space, four in a
+   row across, down or diagonally wins, a full rack is a draw. The
+   computer is the original minimax with alpha-beta pruning
+   (Easy depth 2 and sometimes a random disc, Medium depth 4,
+   Hard depth 7) and the original window scoring. Against the
+   computer the first move alternates from game to game, as before,
+   unless you pick a side. Shell rebuilt on the common PewPlay UI:
+   vs Computer (Easy/Medium/Hard), 2 players on one device and
+   Online (common lobby, host arbitrates). Four in a Row is
+   turn-based, so there is no pewplay-net.js / latency rule 4a and
+   no lag-test: the rack is public, the guest sends only the column
+   it wants to play and the host validates turn and column, then
+   broadcasts the moves. Red discs carry a round dot and yellow
+   discs a square, so colour is never the only cue. */
 (function () {
   'use strict';
-  const { clamp, sfx, store } = PP;
+  var GAME_ID = 'four-in-a-row';
+  var C = 7, R = 6;
+  var LEVELS = ['Easy', 'Medium', 'Hard'];
+  var DEPTH = [2, 4, 7];            // original search depths
+  var MARKS = ['', '●', '■'];       // shape per colour, besides the disc
+  var ORDER = [3, 2, 4, 1, 5, 0, 6];
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  /* old save keys/formats kept: four-in-a-row:mode (0 vs Computer,
+     1 = 2 players), :level (0 Easy, 1 Medium, 2 Hard),
+     :stats-<level> ({w,l,d} vs Computer), :muted (JSON).
+     New: :color (0 alternate, 1 red, 2 yellow), :played. */
+  function store(k, v) {
+    try {
+      if (v === undefined) {
+        var raw = localStorage.getItem(GAME_ID + ':' + k);
+        return raw === null ? null : JSON.parse(raw);
+      }
+      localStorage.setItem(GAME_ID + ':' + k, JSON.stringify(v));
+    } catch (e) { return null; }
+  }
+  var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  const GAME_ID = 'four-in-a-row';
-  const C = 7, R = 6;
-  const MODES = ['vs Computer', '2 Players'];
-  const LEVELS = ['Easy', 'Medium', 'Hard'];
-  const DEPTH = [2, 4, 7];
-  const COL = ['', '#ff4d5e', '#ffcc33'];
+  /* ---------- sound (WebAudio, from code) ---------- */
+  var muted = store('muted') === true;
+  var AC = null;
+  function audio() {
+    if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { AC = null; } }
+    if (AC && AC.state === 'suspended') AC.resume();
+    return AC;
+  }
+  function tone(freq, dur, type, vol, slide) {
+    if (muted) return;
+    var ac = audio(); if (!ac) return;
+    var o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
+    o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, slide), t + dur);
+    g.gain.setValueAtTime(vol || 0.05, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + dur);
+  }
+  function noise(dur, vol, freq) {
+    if (muted) return;
+    var ac = audio(); if (!ac) return;
+    var n = Math.floor(ac.sampleRate * dur), buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
+    for (var i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    var src = ac.createBufferSource(); src.buffer = buf;
+    var f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq || 2000;
+    var g = ac.createGain(); g.gain.value = vol || 0.05;
+    src.connect(f); f.connect(g); g.connect(ac.destination); src.start();
+  }
+  function sClick() { tone(660, 0.07, 'triangle', 0.04); }
+  function sDrop(c) { tone(c === 1 ? 520 : 440, 0.06, 'triangle', 0.08); }
+  function sLand(r) { tone(200 + r * 30, 0.05, 'sine', 0.1); noise(0.04, 0.06, 2600); }
+  function sBad() { tone(160, 0.08, 'square', 0.04); }
+  function sWin() { [392, 523, 659, 784, 1046].forEach(function (f, i) { setTimeout(function () { tone(f, 0.2, 'triangle', 0.07); }, i * 110); }); }
+  function sLose() { tone(330, 0.28, 'triangle', 0.06, 196); }
 
-  let mode = 0, level = 1, humanFirst = true;
-  let board, turn, winner, winLine, falling, hoverCol, aiThinking, aiTimer, moves;
-  let geo = { x: 0, y: 0, cell: 60 };
-  let stats = { w: 0, l: 0, d: 0 };
+  /* ---------- DOM ---------- */
+  function $(id) { return document.getElementById(id); }
+  var startEl = $('start'), stageEl = $('stage'), hudEl = $('hud'), overlayEl = $('overlay');
+  var resultEl = $('result'), hintEl = $('hint'), recordEl = $('record'), boardEl = $('board');
+  var hoverRow = $('hover-row');
+  var hudTurn = $('hud-turn'), hudScore = $('hud-score'), hudLeft = $('hud-left');
+  var undoBtn = $('btn-undo'), hintBtn = $('btn-hint');
 
-  const statsKey = () => `stats-${level}`;
+  /* ---------- state ---------- */
+  var mode = 'cpu';                 // cpu | duo | online
+  var level = clamp(store('level') === null ? 1 : store('level'), 0, 2);
+  var colorChoice = clamp(store('color') === null ? 0 : store('color'), 0, 2);
+  var humanColor = 1;               // vs Computer
+  var playing = false, paused = false, panelOpen = false, counted = false;
+  var hintCol = -1, hoverCol = 3, cpuToken = 0, fallingUntil = 0;
+  var msgOverride = '', msgUntil = 0;
+  function say(text) {
+    msgOverride = text; msgUntil = performance.now() + 2500;
+    resultEl.textContent = text;
+  }
+  var room = null, mySlot = 0, redSlot = 0;
+  var stateSeq = 0, appliedSeq = 0, localLock = false;
+  var againMe = false, againPeer = false;
+  var lastPeerSeen = 0, lastPeerBeat = 0, beatTimer = 0, waitingShown = false, hiddenSince = 0;
+  var timers = [];
+  function after(sec, fn) { timers.push({ t: sec, fn: fn }); }
 
-  function layout() {
-    const top = 70, bottom = 44;
-    const cell = Math.min((PP.W - 24) / C, (PP.H - top - bottom) / (R + 1));
-    geo = { cell, x: (PP.W - cell * C) / 2, y: top + cell + (PP.H - top - bottom - cell * (R + 1)) / 2 };
+  var S = null;   // authoritative state (cpu / duo / online host)
+  var G = null;   // guest snapshot view (online guest)
+
+  function myColor() {
+    if (mode === 'cpu') return humanColor;
+    if (mode === 'online') return mySlot === redSlot ? 1 : 2;
+    return 0;
+  }
+  function nameOf(c) {
+    if (mode === 'duo') return c === 1 ? 'Red' : 'Yellow';
+    return c === myColor() ? 'You' : mode === 'cpu' ? 'Computer' : 'Rival';
+  }
+  function isYou(c) { return mode !== 'duo' && c === myColor(); }
+  function verb(c, third, second) { return isYou(c) ? second : third; }
+
+  function emptyBoard() {
+    var a = [];
+    for (var r = 0; r < R; r++) { a.push([]); for (var c = 0; c < C; c++) a[r].push(0); }
+    return a;
+  }
+  function resetGame() {
+    S = {
+      board: emptyBoard(), moves: [], turn: 1,
+      phase: 'play', winner: 0, winLine: null, last: null
+    };
+  }
+  function view() {
+    if (mode === 'online' && mySlot === 1) return G;
+    return S;
+  }
+  function viewBoard(v) {
+    if (v.board) return v.board;
+    var b = emptyBoard(), heights = [0, 0, 0, 0, 0, 0, 0];
+    (v.moves || []).forEach(function (m) {
+      var r = R - 1 - heights[m[0]]++;
+      if (r >= 0) b[r][m[0]] = m[1];
+    });
+    return b;
+  }
+  function dropRow(b, c) { for (var r = R - 1; r >= 0; r--) if (!b[r][c]) return r; return -1; }
+  function myTurn() {
+    var v = view();
+    if (!playing || !v || v.phase !== 'play' || panelOpen || localLock) return false;
+    if (performance.now() < fallingUntil) return false;
+    if (mode === 'duo') return true;
+    return v.turn === myColor();
   }
 
-  function start() {
-    layout();
-    board = Array.from({ length: R }, () => Array(C).fill(0));
-    turn = 1; winner = 0; winLine = null; falling = null; hoverCol = 3; aiThinking = false; aiTimer = 0; moves = 0;
-    if (mode === 0 && !humanFirst) { aiTimer = 0.5; aiThinking = true; }
-    humanFirst = !humanFirst; // alterna chi comincia
-  }
-
-  const isAiTurn = () => mode === 0 && turn === 2;
-  function dropRow(b, c) { for (let r = R - 1; r >= 0; r--) if (!b[r][c]) return r; return -1; }
-
-  function play(c) {
-    if (winner || falling) return;
-    const r = dropRow(board, c);
-    if (r < 0) { sfx.tone(160, 0.08, 'square', 0.06); return; }
-    falling = { c, r, y: -geo.cell * 0.9, vy: 0, p: turn, bounced: 0 };
-    sfx.tone(turn === 1 ? 520 : 440, 0.06, 'triangle', 0.1);
-  }
-
-  function land() {
-    const f = falling;
-    board[f.r][f.c] = f.p;
-    falling = null;
-    moves++;
-    const line = findWin(board, f.r, f.c);
-    if (line) return finish(f.p, line);
-    if (moves === R * C) return finish(3, null);
-    turn = 3 - turn;
-    if (isAiTurn()) { aiThinking = true; aiTimer = 0.35; }
-  }
-
-  function finish(p, line) {
-    winner = p; winLine = line;
-    if (p === 3) { stats.d++; sfx.chord([392, 392], 0.2); }
-    else if (mode === 0 && p === 2) { stats.l++; sfx.lose(); }
-    else { stats.w += mode === 0 ? 1 : 0; sfx.win(); }
-    if (mode === 0) store.set(statsKey(), stats);
-    if (line) for (const [r, c] of line) PP.burst(geo.x + (c + 0.5) * geo.cell, geo.y + (r + 0.5) * geo.cell, [COL[p], '#fff'], 14, 200, 4, 0.9, 300);
-    const title = p === 3 ? 'Draw!' : mode === 1 ? `${p === 1 ? 'Red' : 'Yellow'} wins!` : p === 1 ? 'You win!' : 'Computer wins';
-    const text = mode === 0 ? `${LEVELS[level]} · Wins ${stats.w} · Losses ${stats.l} · Draws ${stats.d}` : 'Nice game!';
-    PP.game.overDelay = 1300;
-    PP.over(title, text);
-  }
-
+  /* ---------- rules (original) ---------- */
   function findWin(b, r, c) {
-    const p = b[r][c];
-    for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
-      const line = [[r, c]];
-      for (const s of [1, -1]) {
-        let rr = r + dr * s, cc = c + dc * s;
-        while (rr >= 0 && rr < R && cc >= 0 && cc < C && b[rr][cc] === p) { line.push([rr, cc]); rr += dr * s; cc += dc * s; }
+    var p = b[r][c], dirs = [[0, 1], [1, 0], [1, 1], [1, -1]];
+    for (var d = 0; d < dirs.length; d++) {
+      var dr = dirs[d][0], dc = dirs[d][1], line = [[r, c]];
+      for (var s = -1; s <= 1; s += 2) {
+        var rr = r + dr * s, cc = c + dc * s;
+        while (rr >= 0 && rr < R && cc >= 0 && cc < C && b[rr][cc] === p) {
+          line.push([rr, cc]); rr += dr * s; cc += dc * s;
+        }
       }
       if (line.length >= 4) return line;
     }
     return null;
   }
+  function applyMove(col, c) {
+    if (!S || S.phase !== 'play' || S.turn !== col) return false;
+    if (typeof c !== 'number' || c < 0 || c >= C || Math.floor(c) !== c) return false;
+    var r = dropRow(S.board, c);
+    if (r < 0) return false;
+    S.board[r][c] = col;
+    S.moves.push([c, col]);
+    S.last = { r: r, c: c, p: col };
+    hintCol = -1; hoverCol = c; msgUntil = 0;
+    fallingUntil = performance.now() + (reduced ? 0 : 400);
+    sDrop(col);
+    after(reduced ? 0 : 0.3, function () { sLand(r); });
+    after(reduced ? 0.01 : 0.6, function () { render(); });  // unlock HUD/hint after the fall
+    var line = findWin(S.board, r, c);
+    if (line || S.moves.length === R * C) {
+      S.phase = 'end';
+      S.winner = line ? col : -1;
+      S.winLine = line;
+      if (mode === 'cpu' && !counted) {
+        counted = true;
+        var st = store('stats-' + level) || { w: 0, l: 0, d: 0 };
+        if (S.winner === -1) st.d++;
+        else if (S.winner === humanColor) st.w++;
+        else st.l++;
+        store('stats-' + level, st); updateRecord();
+      }
+      if (mode === 'online') broadcast();
+      render();
+      after(reduced ? 0.4 : 1.1, gameOverPanel);
+      return true;
+    }
+    S.turn = 3 - col;
+    if (mode === 'online') broadcast();
+    render();
+    if (mode === 'cpu') maybeCpu();
+    return true;
+  }
+  function undo() {
+    if (mode === 'online' || !S || S.phase !== 'play' || !S.moves.length) return;
+    if (performance.now() < fallingUntil) return;
+    var back;
+    if (mode === 'duo') back = 1;
+    else {
+      if (S.turn !== humanColor) return;               // computer is thinking
+      if (S.moves.length <= (humanColor === 2 ? 1 : 0)) return;
+      back = 2;
+    }
+    cpuToken++;
+    for (var k = 0; k < back && S.moves.length; k++) {
+      var m = S.moves.pop();
+      S.board[dropRow(S.board, m[0]) + 1][m[0]] = 0;
+    }
+    S.turn = S.moves.length % 2 === 0 ? 1 : 2;
+    S.last = null;
+    if (S.moves.length) {
+      var b = emptyBoard(), heights = [0, 0, 0, 0, 0, 0, 0], last = null;
+      S.moves.forEach(function (mv) {
+        var rr = R - 1 - heights[mv[0]]++;
+        b[rr][mv[0]] = mv[1]; last = { r: rr, c: mv[0], p: mv[1] };
+      });
+      S.last = last;
+    }
+    hintCol = -1;
+    tone(420, 0.08, 'sine', 0.08, 300);
+    render();
+    say('Undone. ' + MARKS[S.turn] + ' ' + nameOf(S.turn) +
+      verb(S.turn, ' plays', ' play') + ' next.');
+  }
 
-  // ── IA ──────────────────────────────────────────
-  const ORDER = [3, 2, 4, 1, 5, 0, 6];
+  /* ---------- computer player (original logic) ----------
+     Minimax with alpha-beta pruning over the original window
+     scoring (four, three with a space, two, centre column).
+     Easy searches 2 deep and drops a random disc 35% of the time,
+     Medium 4 deep, Hard 7 deep. */
   function scoreWindow(w, p) {
-    const o = 3 - p; let mine = 0, theirs = 0, empty = 0;
-    for (const v of w) { if (v === p) mine++; else if (v === o) theirs++; else empty++; }
+    var o = 3 - p, mine = 0, theirs = 0, empty = 0, i;
+    for (i = 0; i < 4; i++) {
+      if (w[i] === p) mine++; else if (w[i] === o) theirs++; else empty++;
+    }
     if (mine === 4) return 100000;
     if (mine === 3 && empty === 1) return 50;
     if (mine === 2 && empty === 2) return 8;
@@ -99,9 +250,9 @@
     return 0;
   }
   function evaluate(b, p) {
-    let s = 0;
-    for (let r = 0; r < R; r++) if (b[r][3] === p) s += 6; else if (b[r][3] === 3 - p) s -= 6;
-    for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+    var s = 0, r, c;
+    for (r = 0; r < R; r++) if (b[r][3] === p) s += 6; else if (b[r][3] === 3 - p) s -= 6;
+    for (r = 0; r < R; r++) for (c = 0; c < C; c++) {
       if (c + 3 < C) s += scoreWindow([b[r][c], b[r][c + 1], b[r][c + 2], b[r][c + 3]], p);
       if (r + 3 < R) s += scoreWindow([b[r][c], b[r + 1][c], b[r + 2][c], b[r + 3][c]], p);
       if (r + 3 < R && c + 3 < C) s += scoreWindow([b[r][c], b[r + 1][c + 1], b[r + 2][c + 2], b[r + 3][c + 3]], p);
@@ -111,15 +262,13 @@
   }
   function minimax(b, depth, alpha, beta, maxing, p, filled) {
     if (depth === 0 || filled === R * C) return evaluate(b, p);
-    let best = maxing ? -Infinity : Infinity;
-    const who = maxing ? p : 3 - p;
-    for (const c of ORDER) {
-      const r = dropRow(b, c);
+    var best = maxing ? -Infinity : Infinity, who = maxing ? p : 3 - p, i, c, r, v;
+    for (i = 0; i < ORDER.length; i++) {
+      c = ORDER[i]; r = dropRow(b, c);
       if (r < 0) continue;
       b[r][c] = who;
-      let v;
-      if (findWin(b, r, c)) v = maxing ? 1e6 + depth : -1e6 - depth;
-      else v = minimax(b, depth - 1, alpha, beta, !maxing, p, filled + 1);
+      v = findWin(b, r, c) ? (maxing ? 1e6 + depth : -1e6 - depth)
+        : minimax(b, depth - 1, alpha, beta, !maxing, p, filled + 1);
       b[r][c] = 0;
       if (maxing) { best = Math.max(best, v); alpha = Math.max(alpha, v); }
       else { best = Math.min(best, v); beta = Math.min(beta, v); }
@@ -127,176 +276,469 @@
     }
     return best;
   }
-  function aiMove() {
-    const b = board.map(r => r.slice());
-    const valid = ORDER.filter(c => dropRow(b, c) >= 0);
-    // Facile: a volte sbaglia
-    if (level === 0 && Math.random() < 0.35) return PP.pick(valid);
-    let bestC = valid[0], bestV = -Infinity;
-    for (const c of valid) {
-      const r = dropRow(b, c);
-      b[r][c] = 2;
-      const v = findWin(b, r, c) ? 1e7 : minimax(b, DEPTH[level] - 1, -Infinity, Infinity, false, 2, moves + 1) + Math.random() * (level === 2 ? 0.5 : 4);
+  function pickColumn(board, moves, p, lvl) {
+    var b = board.map(function (row) { return row.slice(); });
+    var valid = ORDER.filter(function (c) { return dropRow(b, c) >= 0; });
+    if (lvl === 0 && Math.random() < 0.35) {
+      return { c: valid[Math.floor(Math.random() * valid.length)], v: 0 };
+    }
+    var bestC = valid[0], bestV = -Infinity;
+    valid.forEach(function (c) {
+      var r = dropRow(b, c);
+      b[r][c] = p;
+      var v = findWin(b, r, c) ? 1e7
+        : minimax(b, DEPTH[lvl] - 1, -Infinity, Infinity, false, p, moves + 1) +
+          Math.random() * (lvl === 2 ? 0.5 : 4);
       b[r][c] = 0;
       if (v > bestV) { bestV = v; bestC = c; }
+    });
+    return { c: bestC, v: bestV };
+  }
+  function maybeCpu() {
+    if (mode !== 'cpu' || !playing || !S || S.phase !== 'play' || S.turn === humanColor) return;
+    var token = ++cpuToken;
+    var wait = Math.max(reduced ? 0.25 : 0.45,
+      (fallingUntil - performance.now()) / 1000 + 0.15);
+    after(wait, function () {
+      if (token !== cpuToken || mode !== 'cpu' || !playing || !S ||
+          S.phase !== 'play' || S.turn === humanColor) return;
+      applyMove(S.turn, pickColumn(S.board, S.moves.length, S.turn, level).c);
+    });
+  }
+
+  /* ---------- text ---------- */
+  function lastText() {
+    var v = view(); if (!v) return '';
+    if (!v.last) {
+      return MARKS[v.turn] + ' ' + nameOf(v.turn) + verb(v.turn, ' drops', ' drop') + ' the first disc.';
     }
-    return bestC;
-  }
-
-  function update(dt) {
-    if (falling) {
-      const f = falling;
-      const targetY = (f.r + 0.5) * geo.cell;
-      f.vy += 3200 * dt; f.y += f.vy * dt * (geo.cell / 70);
-      if (f.y >= targetY) {
-        f.y = targetY;
-        if (f.bounced < 2 && f.vy > 400) { f.vy = -f.vy * 0.3; f.bounced++; sfx.tone(200 + f.r * 30, 0.05, 'sine', 0.12); }
-        else land();
-      }
+    var L = v.last;
+    var s = MARKS[L.p] + ' ' + nameOf(L.p) + verb(L.p, ' drops', ' drop') +
+      ' in column ' + (L.c + 1) + '.';
+    if (v.phase === 'end') {
+      s += v.winner === -1 ? ' Rack full — a draw.'
+        : ' Four in a row — ' + nameOf(v.winner) + verb(v.winner, ' wins!', ' win!');
+    } else {
+      s += ' ' + MARKS[v.turn] + ' ' + nameOf(v.turn) + ' to play.';
     }
-    if (aiThinking && !falling && !winner) {
-      aiTimer -= dt;
-      if (aiTimer <= 0) { aiThinking = false; const c = aiMove(); hoverCol = c; play(c); }
+    return s;
+  }
+
+  /* ---------- rendering (DOM rack: every column is a real button) ---------- */
+  function render() {
+    var v = view(); if (!v) return;
+    var board = viewBoard(v);
+    var focusCol = null;
+    if (boardEl.contains(document.activeElement) && document.activeElement.dataset) {
+      focusCol = document.activeElement.dataset.c;
     }
-  }
-
-  // ── DISEGNO ──────────────────────────────────────
-  function disc(ctx, x, y, r, p, glow) {
-    ctx.save();
-    if (glow) { ctx.shadowColor = COL[p]; ctx.shadowBlur = r * 0.8; }
-    const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.35, r * 0.1, x, y, r);
-    g.addColorStop(0, p === 1 ? '#ff8a95' : '#ffe58a'); g.addColorStop(1, p === 1 ? '#d61f35' : '#e0a400');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
-    ctx.restore();
-    ctx.strokeStyle = 'rgba(0,0,0,.18)'; ctx.lineWidth = r * 0.12; ctx.beginPath(); ctx.arc(x, y, r * 0.66, 0, 7); ctx.stroke();
-  }
-
-  function draw(ctx, W, H) {
-    layout();
-    const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, '#1a2d63'); g.addColorStop(1, '#0a1430');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-    const { x, y, cell } = geo;
-    const rad = cell * 0.39;
-    if (!board) return;
-
-    // pedina in attesa sopra la colonna
-    if (PP.state === 'playing' && !winner && !falling && !isAiTurn()) disc(ctx, x + (hoverCol + 0.5) * cell, y - cell * 0.55, rad, turn, true);
-    if (aiThinking && !falling) disc(ctx, x + (hoverCol + 0.5) * cell, y - cell * 0.55, rad, 2, false);
-
-    // pedine (dietro la griglia)
-    for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) if (board[r][c]) disc(ctx, x + (c + 0.5) * cell, y + (r + 0.5) * cell, rad, board[r][c], false);
-    if (falling) disc(ctx, x + (falling.c + 0.5) * cell, y + falling.y, rad, falling.p, false);
-
-    // griglia con buchi
-    ctx.save();
-    ctx.beginPath();
-    PP.rr(x - cell * 0.12, y - cell * 0.08, cell * C + cell * 0.24, cell * R + cell * 0.2, cell * 0.25);
-    for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) { ctx.moveTo(x + (c + 0.5) * cell + rad + 2, y + (r + 0.5) * cell); ctx.arc(x + (c + 0.5) * cell, y + (r + 0.5) * cell, rad + 2, 0, Math.PI * 2, true); }
-    const bg = ctx.createLinearGradient(0, y, 0, y + cell * R);
-    bg.addColorStop(0, '#3a6df0'); bg.addColorStop(1, '#2049b8');
-    ctx.fillStyle = bg; ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 8;
-    ctx.fill('evenodd');
-    ctx.restore();
-    ctx.strokeStyle = 'rgba(255,255,255,.18)'; ctx.lineWidth = 2;
-    PP.rr(x - cell * 0.12, y - cell * 0.08, cell * C + cell * 0.24, cell * R + cell * 0.2, cell * 0.25); ctx.stroke();
-    // piedini
-    ctx.fillStyle = '#183a96';
-    ctx.fillRect(x - cell * 0.3, y + cell * R + cell * 0.12, cell * 0.5, cell * 0.25);
-    ctx.fillRect(x + cell * C - cell * 0.2, y + cell * R + cell * 0.12, cell * 0.5, cell * 0.25);
-
-    // linea vincente
-    if (winLine) {
-      const pulse = 0.6 + Math.sin(PP.time * 8) * 0.4;
-      for (const [r, c] of winLine) {
-        ctx.save(); ctx.shadowColor = '#fff'; ctx.shadowBlur = cell * 0.3;
-        ctx.strokeStyle = `rgba(255,255,255,${0.55 + pulse * 0.45})`; ctx.lineWidth = cell * 0.1;
-        ctx.beginPath(); ctx.arc(x + (c + 0.5) * cell, y + (r + 0.5) * cell, rad * (0.92 + pulse * 0.08), 0, 7); ctx.stroke();
-        ctx.restore();
-      }
+    boardEl.innerHTML = '';
+    var winSet = {};
+    (v.winLine || []).forEach(function (cell) { winSet[cell[0] + '-' + cell[1]] = true; });
+    var ghostRow = myTurn() ? dropRow(board, hoverCol) : -1;
+    for (var c = 0; c < C; c++) {
+      (function (c) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.c = c;
+        btn.className = 'col' + (hintCol === c ? ' hinting' : '');
+        var filled = 0;
+        for (var r = 0; r < R; r++) if (board[r][c]) filled++;
+        btn.setAttribute('aria-label', filled === R
+          ? 'Column ' + (c + 1) + ' is full'
+          : 'Drop a disc in column ' + (c + 1) + ' (' + filled + ' of 6 discs)');
+        if (filled === R) btn.setAttribute('aria-disabled', 'true');
+        for (var r2 = 0; r2 < R; r2++) {
+          var cell = document.createElement('span');
+          var p = board[r2][c];
+          var isLast = v.last && v.last.r === r2 && v.last.c === c;
+          cell.className = 'cell' + (isLast ? ' last' : '') +
+            (winSet[r2 + '-' + c] ? ' win' : '');
+          if (p) {
+            var disc = document.createElement('span');
+            disc.className = 'disc p' + p + (isLast && !reduced ? ' falling' : '');
+            if (isLast) disc.style.setProperty('--fall', r2 + 1);
+            cell.appendChild(disc);
+          } else if (r2 === ghostRow && c === hoverCol) {
+            var ghost = document.createElement('span');
+            ghost.className = 'disc ghost p' + v.turn;
+            cell.appendChild(ghost);
+          }
+          btn.appendChild(cell);
+        }
+        btn.addEventListener('click', function (ev) {
+          if (ev.detail > 0) ev.currentTarget.blur();
+          humanMove(c);
+        });
+        btn.addEventListener('pointerenter', function () { setHover(c); });
+        btn.addEventListener('focus', function () { setHover(c); });
+        boardEl.appendChild(btn);
+      })(c);
     }
-    PP.drawFx();
-
-    // stato
-    if (PP.state !== 'menu') {
-      let msg;
-      if (winner) msg = winner === 3 ? 'Draw' : mode === 1 ? `${winner === 1 ? 'Red' : 'Yellow'} wins` : winner === 1 ? 'You win!' : 'Computer wins';
-      else if (mode === 1) msg = `${turn === 1 ? 'Red' : 'Yellow'}'s turn`;
-      else msg = turn === 1 ? 'Your turn' : 'Computer is thinking…';
-      PP.circle(24, 34, 9, COL[winner && winner !== 3 ? winner : turn]);
-      PP.text(msg, 42, 35, 18, '#fff', 'left', 800);
-      if (mode === 0) PP.text(`${LEVELS[level]} · W ${stats.w}  L ${stats.l}  D ${stats.d}`, 16, 60, 12, 'rgba(255,255,255,.6)', 'left', 600);
+    if (focusCol !== null && focusCol !== undefined) {
+      var again = boardEl.querySelector('[data-c="' + focusCol + '"]');
+      if (again) again.focus({ preventScroll: true });
     }
-  }
-
-  // ── INPUT ────────────────────────────────────────
-  const colAt = px => clamp(Math.floor((px - geo.x) / geo.cell), 0, C - 1);
-  function pointerMove(p) { if (!isAiTurn()) hoverCol = colAt(p.x); }
-  function pointerDown(p) {
-    if (isAiTurn() || winner) return;
-    if (p.x < geo.x - geo.cell * 0.3 || p.x > geo.x + geo.cell * (C + 0.3)) return;
-    hoverCol = colAt(p.x);
-    play(hoverCol);
-  }
-  function keyDown(code) {
-    if (isAiTurn() || winner) return;
-    if (code === 'ArrowLeft' || code === 'KeyA') { hoverCol = Math.max(0, hoverCol - 1); sfx.click(); }
-    if (code === 'ArrowRight' || code === 'KeyD') { hoverCol = Math.min(C - 1, hoverCol + 1); sfx.click(); }
-    if (code === 'Space' || code === 'Enter' || code === 'ArrowDown') play(hoverCol);
-    const n = parseInt(code.replace('Digit', ''), 10);
-    if (n >= 1 && n <= 7) { hoverCol = n - 1; play(hoverCol); }
-  }
-
-  function demo(n) {
-    const boards = {
-      1: ['.......', '.......', '...2...', '..21...', '..121..', '.11222.'],
-      2: ['.......', '...1...', '..21...', '.2112..', '.21221.', '1121222'],
-      3: ['.......', '.......', '.......', '...2...', '..11...', '..12...'],
-    }[n];
-    board = boards.map(row => [...row].map(ch => ch === '.' ? 0 : +ch));
-    moves = board.flat().filter(Boolean).length;
-    winner = 0; winLine = null; falling = null; aiThinking = false;
-    turn = 1; hoverCol = n === 3 ? 4 : 2;
-    if (n === 2) { winner = 1; winLine = [[5, 0], [4, 1], [3, 2], [2, 3]]; board[2][3] = 1; board[3][2] = 1; board[4][1] = 1; board[5][0] = 1; }
-    if (n === 3) { falling = { c: 4, r: 4, y: geo.cell * 1.6, vy: 0, p: 1, bounced: 3 }; PP.game.update = () => {}; }
-  }
-
-  function icon(c, S) {
-    const g = c.createLinearGradient(0, 0, 0, S); g.addColorStop(0, '#1a2d63'); g.addColorStop(1, '#0a1430');
-    c.fillStyle = g; c.fillRect(0, 0, S, S);
-    const cell = S * 0.15, x0 = S / 2 - cell * 2, y0 = S / 2 - cell * 2;
-    const grid = ['.2..', '.12.', '2121', '1112'];
-    c.fillStyle = '#3a6df0'; c.beginPath(); c.roundRect(x0 - cell * 0.15, y0 - cell * 0.15, cell * 4.3, cell * 4.3, cell * 0.4); c.fill();
-    const keep = PP.ctx;
-    for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) {
-      const v = grid[r][k], cx = x0 + (k + 0.5) * cell, cy = y0 + (r + 0.5) * cell;
-      if (v === '.') { c.fillStyle = '#0d1b45'; c.beginPath(); c.arc(cx, cy, cell * 0.38, 0, 7); c.fill(); }
-      else discOn(c, cx, cy, cell * 0.38, +v);
+    /* hover disc above the chosen column */
+    hoverRow.innerHTML = '';
+    if (v.phase === 'play' && (myTurn() || mode === 'duo')) {
+      var hd = document.createElement('span');
+      hd.className = 'disc p' + v.turn;
+      hd.style.left = ((hoverCol + 0.5) * 100 / C) + '%';
+      hoverRow.appendChild(hd);
     }
-    void keep;
+    var reds = 0, yellows = 0;
+    v.moves.forEach(function (m) { if (m[1] === 1) reds++; else yellows++; });
+    hudTurn.textContent = v.phase !== 'play' ? 'Game over'
+      : MARKS[v.turn] + ' ' + nameOf(v.turn) + (myTurn() && mode !== 'duo' ? ' — your turn' : ' to play');
+    hudScore.textContent = '● ' + reds + ' · ■ ' + yellows + ' discs';
+    hudLeft.textContent = 'Move ' + (v.moves.length + (v.phase === 'play' ? 1 : 0)) +
+      (mode === 'cpu' ? ' · ' + LEVELS[level] + ' · you are ' + (humanColor === 1 ? 'red' : 'yellow')
+        : mode === 'online' ? ' · you are ' + (myColor() === 1 ? 'red' : 'yellow') : '');
+    hintEl.textContent = v.phase !== 'play' ? ''
+      : myTurn() ? 'Tap a column. Four in a row wins.'
+      : mode === 'cpu' ? 'Computer is thinking…'
+      : 'Waiting for your rival…';
+    resultEl.textContent = performance.now() < msgUntil ? msgOverride : lastText();
+    undoBtn.disabled = mode === 'online' || !S || S.phase !== 'play' || !S.moves.length ||
+      (mode === 'cpu' && (S.turn !== humanColor || S.moves.length <= (humanColor === 2 ? 1 : 0)));
+    hintBtn.disabled = !myTurn();
   }
-  function discOn(c, x, y, r, p) {
-    const g = c.createRadialGradient(x - r * 0.3, y - r * 0.35, r * 0.1, x, y, r);
-    g.addColorStop(0, p === 1 ? '#ff8a95' : '#ffe58a'); g.addColorStop(1, p === 1 ? '#d61f35' : '#e0a400');
-    c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
-    c.strokeStyle = 'rgba(0,0,0,.18)'; c.lineWidth = r * 0.12; c.beginPath(); c.arc(x, y, r * 0.66, 0, 7); c.stroke();
+  function setHover(c) {
+    if (hoverCol === c || !playing) return;
+    hoverCol = c;
+    render();
   }
 
-  const realUpdate = update;
-  PP.run({
-    id: GAME_ID,
-    title: 'Four in a Row',
-    intro: 'Drop your discs and line up four in a row — across, down or diagonally.',
-    bestText: () => mode === 0 ? `${LEVELS[level]}: ${stats.w} wins · ${stats.l} losses · ${stats.d} draws` : '',
-    choices: () => [
-      { label: 'Opponent', options: MODES, value: mode, onChange: i => { mode = i; store.set('mode', i); PP.showMain(); } },
-      ...(mode === 0 ? [{ label: 'Difficulty', options: LEVELS, value: level, onChange: i => { level = i; store.set('level', i); stats = store.get(statsKey(), { w: 0, l: 0, d: 0 }); PP.showMain(); } }] : []),
-    ],
-    noPause: false,
-    pauseText: () => (mode === 0 ? `${LEVELS[level]} difficulty` : 'Two players'),
-    init() { mode = store.get('mode', 0); level = store.get('level', 1); stats = store.get(statsKey(), { w: 0, l: 0, d: 0 }); board = Array.from({ length: R }, () => Array(C).fill(0)); },
-    start() { PP.game.update = realUpdate; PP.game.overDelay = 650; start(); },
-    update, draw, pointerDown, pointerMove, keyDown, demo, icon,
-    resize: layout,
+  /* ---------- human input ---------- */
+  function humanMove(c) {
+    var v = view(); if (!v || v.phase !== 'play') return;
+    hoverCol = c;
+    if (dropRow(viewBoard(v), c) < 0) {
+      sBad(); render();
+      say('Column ' + (c + 1) + ' is full — pick another column.');
+      return;
+    }
+    if (!myTurn()) {
+      say(mode === 'cpu' ? 'Wait for the Computer to play.' : 'Wait for your rival to play.');
+      sBad(); return;
+    }
+    if (mode === 'online' && mySlot === 1) {
+      localLock = true; hintCol = -1; render();
+      var m = { k: 'move', c: c };
+      if (!room.sendDirect(m, { reliable: true })) room.send('move', m);
+      return;
+    }
+    applyMove(mode === 'duo' ? S.turn : myColor(), c);
+  }
+  undoBtn.addEventListener('click', function (ev) { ev.currentTarget.blur(); undo(); });
+  hintBtn.addEventListener('click', function (ev) {
+    ev.currentTarget.blur();
+    var v = view();
+    if (!v || v.phase !== 'play' || !myTurn()) return;
+    var board = viewBoard(v), p = v.turn, other = 3 - p;
+    var pick = pickColumn(board, v.moves.length, p, 2);
+    hintCol = pick.c; hoverCol = pick.c;
+    var r = dropRow(board, pick.c), why;
+    board[r][pick.c] = p;
+    var wins = !!findWin(board, r, pick.c);
+    board[r][pick.c] = 0;
+    var blocks = false;
+    if (!wins) {
+      board[r][pick.c] = other;
+      blocks = !!findWin(board, r, pick.c);
+      board[r][pick.c] = 0;
+    }
+    why = wins ? ' — it completes four in a row.'
+      : blocks ? ' — it blocks a four before it lands.'
+      : pick.c === 3 ? ' — the middle column joins the most lines.'
+      : ' — it builds the strongest line.';
+    sClick(); render();
+    say('Hint: drop in column ' + (pick.c + 1) + why);
   });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
+      if (panelOpen && paused) { hidePanel(); e.preventDefault(); return; }
+      if (playing && !panelOpen) { pauseGame(); e.preventDefault(); }
+      return;
+    }
+    if ((e.key === 'z' || e.key === 'Z') && playing && !panelOpen) { undo(); return; }
+    if (!playing || panelOpen) return;
+    if (e.key >= '1' && e.key <= '7') { humanMove(+e.key - 1); return; }
+    if ((e.key === ' ' || e.key === 'Enter') &&
+        !/BUTTON/.test(document.activeElement.tagName)) {
+      humanMove(hoverCol); e.preventDefault(); return;
+    }
+    var left = e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A';
+    var right = e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D';
+    if (!left && !right && e.key !== 'ArrowDown') return;
+    if (e.key === 'ArrowDown') { humanMove(hoverCol); e.preventDefault(); return; }
+    if (left || right) {
+      var nc = clamp(hoverCol + (left ? -1 : 1), 0, C - 1);
+      setHover(nc); sClick();
+      var btn = boardEl.querySelector('[data-c="' + nc + '"]');
+      if (btn && boardEl.contains(document.activeElement)) btn.focus({ preventScroll: true });
+      e.preventDefault();
+    }
+  });
+
+  /* ---------- panels / game over ---------- */
+  var primaryFn = null, secondaryFn = null;
+  function showPanel(eyebrow, title, text, primary, pf, secondary, sf) {
+    $('ov-title').textContent = eyebrow;
+    $('ov-name').textContent = title;
+    $('ov-text').textContent = text;
+    var p = $('ov-primary'), s = $('ov-secondary');
+    p.textContent = primary; s.textContent = secondary;
+    primaryFn = pf; secondaryFn = sf;
+    overlayEl.classList.remove('hidden'); panelOpen = true;
+    p.focus();
+  }
+  function hidePanel() { overlayEl.classList.add('hidden'); panelOpen = false; paused = false; }
+  $('ov-primary').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); if (primaryFn) primaryFn(); });
+  $('ov-secondary').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); if (secondaryFn) secondaryFn(); });
+
+  function gameOverPanel() {
+    var v = view();
+    if (!v || v.phase !== 'end' || panelOpen) return;
+    var w = v.winner;
+    var youWon = mode === 'duo' || w < 0 ? null : isYou(w);
+    if (youWon) sWin(); else if (youWon === false) sLose(); else sClick();
+    var stText = '';
+    if (mode === 'cpu') {
+      var st = store('stats-' + level) || { w: 0, l: 0, d: 0 };
+      stText = '\n' + LEVELS[level] + ': ' + st.w + (st.w === 1 ? ' win' : ' wins') + ' · ' +
+        st.l + (st.l === 1 ? ' loss' : ' losses') + ' · ' +
+        st.d + (st.d === 1 ? ' draw' : ' draws') + '.';
+    }
+    showPanel(Math.ceil(v.moves.length / 2) + ' moves',
+      w < 0 ? 'A draw!' : mode === 'duo' ? nameOf(w) + ' wins!' : youWon ? 'You win!' : nameOf(w) + ' wins',
+      (w < 0 ? 'The rack is full with no line of four.'
+        : MARKS[w] + ' ' + nameOf(w) + verb(w, ' makes', ' make') + ' four in a row.') + stText +
+        (mode === 'online' ? '\nPlay again if your rival agrees too — colours swap.' : ''),
+      'Play again', function () {
+        hidePanel();
+        if (mode === 'online') requestRematch();
+        else startLocal(mode);
+      },
+      'Main menu', openMenu);
+  }
+
+  /* ---------- online: host arbitrates (turn-based) ---------- */
+  function snapshot() {
+    return {
+      seq: ++stateSeq, moves: S.moves, turn: S.turn, redSlot: redSlot,
+      phase: S.phase, winner: S.winner, winLine: S.winLine, last: S.last
+    };
+  }
+  function broadcast() { if (room) room.replaceState(snapshot()); }
+  function hostReceive(m) {
+    if (!room || !room.isHost || !S) return;
+    if (m.k === 'move') applyMove(redSlot === 1 ? 1 : 2, m.c);  // guest colour; validates turn and column
+    else if (m.k === 'again') { againPeer = true; checkRematch(); }
+  }
+  function applySnapshot(snap) {
+    if (!snap || snap.seq <= appliedSeq) return;
+    if (room && room.isHost) { appliedSeq = snap.seq; return; }  // host is authoritative
+    var wasEnd = G && G.phase === 'end';
+    appliedSeq = snap.seq; G = snap; redSlot = snap.redSlot;
+    localLock = false; hintCol = -1; msgUntil = 0;
+    if (snap.last) {
+      hoverCol = snap.last.c;
+      fallingUntil = performance.now() + (reduced ? 0 : 400);
+      sDrop(snap.last.p);
+      after(reduced ? 0.01 : 0.6, function () { render(); });
+    }
+    if (snap.phase === 'play' && panelOpen) hidePanel();   // rematch started
+    if (snap.phase === 'play') { againMe = false; againPeer = false; }
+    render();
+    if (snap.phase === 'end' && !wasEnd) after(reduced ? 0.4 : 1.1, gameOverPanel);
+  }
+  function requestRematch() {
+    againMe = true;
+    if (room) { if (!room.sendDirect({ k: 'again' }, { reliable: true })) room.send('again', { k: 'again' }); }
+    showPanel('Game over', 'Rematch?', 'Waiting for your rival to accept the rematch…',
+      'Waiting…', function () {}, 'Leave game', openMenu);
+    checkRematch();
+  }
+  function checkRematch() {
+    if (!room || !room.isHost || !againMe || !againPeer) return;
+    againMe = false; againPeer = false;
+    hidePanel(); counted = false; timers = []; hintCol = -1; hoverCol = 3;
+    redSlot = 1 - redSlot;               // colours swap, red still first
+    resetGame();
+    broadcast(); render();
+  }
+  function startOnline(r) {
+    room = r; mode = 'online'; mySlot = r.isHost ? 0 : 1;
+    playing = true; paused = false; counted = false;
+    localLock = false; hintCol = -1; hoverCol = 3;
+    againMe = false; againPeer = false; timers = [];
+    stateSeq = 0; appliedSeq = 0; G = null; waitingShown = false;
+    redSlot = 0;
+    lastPeerSeen = performance.now(); lastPeerBeat = 0; beatTimer = 0;
+    store('played', (store('played') || 0) + 1);
+    startEl.classList.add('hidden');
+    stageEl.classList.remove('hidden'); hudEl.classList.remove('hidden');
+    hidePanel();
+    if (r.isHost) {
+      resetGame();
+      broadcast(); render();
+    } else {
+      resultEl.textContent = 'Stacking the discs…';
+    }
+    r.on('state', function (s) { lastPeerSeen = performance.now(); if (s) applySnapshot(s); });
+    function onMsg(m) {
+      if (!m || m.mine) return;
+      lastPeerSeen = performance.now();
+      var d = m.d || m;
+      if (!d.k && m.type) d = { k: m.type, c: d.c };
+      hostReceive(d);
+    }
+    r.on('event', onMsg);
+    r.on('direct-message', onMsg);
+    r.on('players-data', function (all) {
+      Object.keys(all || {}).forEach(function (uid) {
+        if (uid !== r.uid && all[uid] && all[uid].t && all[uid].t !== lastPeerBeat) {
+          lastPeerBeat = all[uid].t; lastPeerSeen = performance.now();
+        }
+      });
+    });
+    r.on('player-left', function () { leftAlone('Your rival left the game.'); });
+    r.on('closed', function (ev) { if (ev && ev.reason !== 'left') leftAlone('The game was closed.'); });
+  }
+  function leftAlone(text) {
+    if (!playing || mode !== 'online') return;
+    showPanel('Online', 'Game over', text, 'Main menu', openMenu, 'Main menu', openMenu);
+  }
+  function leaveOnline() {
+    if (room) { var r = room; room = null; try { r.leave(); } catch (e) {} }
+  }
+
+  /* ---------- screens ---------- */
+  function startLocal(m) {
+    leaveOnline();
+    mode = m; playing = true; paused = false; counted = false; timers = [];
+    hintCol = -1; hoverCol = 3; cpuToken++;
+    var played = store('played') || 0;
+    if (m === 'cpu') {
+      humanColor = colorChoice ? colorChoice : (played % 2 === 0 ? 1 : 2);
+      store('mode', 0); store('level', level);
+    } else {
+      store('mode', 1);
+    }
+    store('played', played + 1);
+    startEl.classList.add('hidden');
+    stageEl.classList.remove('hidden'); hudEl.classList.remove('hidden');
+    hidePanel();
+    resetGame();
+    render();
+    if (m === 'cpu') maybeCpu();
+  }
+  function openMenu() {
+    leaveOnline();
+    playing = false; paused = false; hintCol = -1; timers = []; cpuToken++;
+    hidePanel();
+    stageEl.classList.add('hidden'); hudEl.classList.add('hidden');
+    startEl.classList.remove('hidden');
+    updateRecord();
+  }
+  function pauseGame() {
+    if (!playing || panelOpen) return;
+    var v = view(); if (!v || v.phase !== 'play') return;
+    if (mode === 'online') {
+      showPanel('Paused', 'Four in a Row', 'Online games keep going — your rival can still play.',
+        'Resume', hidePanel, 'Leave game', openMenu);
+    } else {
+      paused = true;
+      showPanel('Paused', 'Four in a Row', hudScore.textContent + ' · ' + hudLeft.textContent + '.',
+        'Resume', hidePanel, 'Main menu', openMenu);
+    }
+  }
+  function updateRecord() {
+    var st = store('stats-' + level) || { w: 0, l: 0, d: 0 };
+    var played = store('played') || 0;
+    recordEl.textContent = (st.w || st.l || st.d || played)
+      ? LEVELS[level] + ': ' + st.w + (st.w === 1 ? ' win' : ' wins') + ' · ' +
+        st.l + (st.l === 1 ? ' loss' : ' losses') + ' · ' +
+        st.d + (st.d === 1 ? ' draw' : ' draws') +
+        (played ? ' · ' + played + (played === 1 ? ' game' : ' games') + ' played' : '')
+      : '';
+  }
+
+  function segGroup(selector, attr, current, apply) {
+    document.querySelectorAll(selector).forEach(function (b) {
+      var val = +b.dataset[attr];
+      b.setAttribute('aria-pressed', String(val === current));
+      b.classList.toggle('on', val === current);
+      b.addEventListener('click', function () {
+        apply(val); sClick();
+        document.querySelectorAll(selector).forEach(function (x) {
+          var xv = +x.dataset[attr];
+          x.classList.toggle('on', xv === val);
+          x.setAttribute('aria-pressed', String(xv === val));
+        });
+        b.blur();
+      });
+    });
+  }
+  segGroup('.seg-btn.lvl', 'level', level, function (v) {
+    level = v; store('level', v); updateRecord();
+  });
+  segGroup('.seg-btn.col', 'color', colorChoice, function (v) { colorChoice = v; store('color', v); });
+  $('btn-cpu').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); startLocal('cpu'); });
+  $('btn-duo').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); startLocal('duo'); });
+  $('btn-online').addEventListener('click', function (e) {
+    e.currentTarget.blur(); sClick();
+    if (!window.PewPlayLobby) return;
+    window.PewPlayLobby.open({ game: GAME_ID, max: 2, title: 'Play online', gameTitle: 'Four in a Row', onReady: startOnline, onCancel: openMenu });
+  });
+  $('btn-pause').addEventListener('click', function (e) { e.currentTarget.blur(); pauseGame(); });
+  var soundBtn = $('btn-sound');
+  function syncSound() {
+    soundBtn.setAttribute('aria-pressed', String(!muted));
+    soundBtn.setAttribute('aria-label', muted ? 'Sound off' : 'Sound on');
+  }
+  soundBtn.addEventListener('click', function (e) {
+    e.currentTarget.blur(); muted = !muted; store('muted', muted); syncSound();
+    if (!muted) sClick();
+  });
+  syncSound(); updateRecord();
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      hiddenSince = performance.now();
+      if (playing && mode !== 'online' && !panelOpen) pauseGame();
+    } else hiddenSince = 0;
+  });
+  window.addEventListener('pagehide', leaveOnline);
+
+  /* ---------- main loop: timers + online heartbeat ---------- */
+  var last = performance.now();
+  function frame(now) {
+    requestAnimationFrame(frame);
+    var dt = Math.min(0.1, (now - last) / 1000); last = now;
+    if (playing && (!paused || mode === 'online')) {
+      for (var i = timers.length - 1; i >= 0; i--) {
+        timers[i].t -= dt;
+        if (timers[i].t <= 0) { var fn = timers[i].fn; timers.splice(i, 1); fn(); }
+      }
+    }
+    if (mode === 'online' && room && playing) {
+      beatTimer -= dt;
+      if (beatTimer <= 0) { beatTimer = 2; try { room.setMine({ t: Date.now() }); } catch (e) {} }
+      var v = view();
+      var silent = (now - lastPeerSeen) / 1000;
+      if (silent > 30 && v && v.phase === 'play') { leftAlone('Your rival lost the connection or closed the game.'); lastPeerSeen = now; }
+      else if (silent > 9 && !panelOpen && v && v.phase === 'play' && !waitingShown) {
+        waitingShown = true;
+        showPanel('Online', 'Waiting…', 'Waiting for your rival…', 'Keep waiting', hidePanel, 'Leave game', openMenu);
+      }
+      if (silent <= 9) waitingShown = false;
+      if (hiddenSince && now - hiddenSince > 15000) openMenu();
+    }
+  }
+  resetGame();
+  playing = false;
+  requestAnimationFrame(frame);
 })();

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0e1a3a">
+  <meta name="theme-color" content="#2b57c9">
   <title>Four in a Row</title>
   <script src="ui/pewplay-theme.js"></script>
   <link rel="stylesheet" href="ui/pewplay-ui.css">
@@ -36,18 +36,39 @@
 
   <main id="app">
     <div id="hud" class="hidden" aria-live="polite">
-      <span id="hud-turn" class="chip turn"></span>
-      <span id="hud-score" class="chip"></span>
-      <span id="hud-left" class="chip"></span>
+      <div id="hud-mode">
+        <div id="hud-mode-name" class="mode-name">Four in a Row</div>
+        <div id="hud-left" class="mode-sub"></div>
+      </div>
+      <div id="scoreboard">
+        <div class="sb-side left" id="sb-side-1">
+          <div class="sb-name" id="sb-name-1">Red</div>
+          <div class="sb-score" id="sb-score-1">0</div>
+          <div class="sb-disc red" aria-hidden="true"></div>
+        </div>
+        <div class="sb-mid">
+          <span class="sb-label">First to four · wins</span>
+          <span id="hud-turn"></span>
+          <span id="hud-score"></span>
+        </div>
+        <div class="sb-side right" id="sb-side-2">
+          <div class="sb-name" id="sb-name-2">Yellow</div>
+          <div class="sb-score" id="sb-score-2">0</div>
+          <div class="sb-disc yellow" aria-hidden="true"></div>
+        </div>
+      </div>
     </div>
 
+    <div id="ping" class="hidden"><span class="dot">●</span> <span id="ping-ms">– ms</span></div>
+
     <section id="stage" class="hidden" aria-label="Four in a Row board">
-      <p id="result" aria-live="polite"></p>
       <div id="rack-wrap">
         <div id="hover-row" aria-hidden="true"></div>
         <div id="board" role="group" aria-label="7 columns by 6 rows. Choose a column to drop your disc."></div>
+        <div id="col-nums" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span></div>
         <div id="feet" aria-hidden="true"><span></span><span></span></div>
       </div>
+      <p id="result" aria-live="polite"></p>
       <div id="controls">
         <button id="btn-undo" class="pp-btn small" type="button">Undo</button>
         <button id="btn-hint" class="pp-btn small" type="button">Hint</button>
@@ -56,6 +77,9 @@
     </section>
 
     <div class="topbar">
+      <button id="btn-fullscreen" class="pp-iconbtn" type="button" aria-label="Enter fullscreen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
       <button id="btn-pause" class="pp-iconbtn" type="button" aria-label="Pause">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg>
       </button>
@@ -70,7 +94,7 @@
           <svg class="pp-icon" viewBox="0 0 100 100" aria-hidden="true"><use href="#i-four"/></svg>
           <div>
             <h1 id="start-title" class="pp-start-title">Four in a Row</h1>
-            <p class="pp-start-lead">Drop red ● and yellow ■ discs into the rack. The first to line up four — across, down or diagonally — wins.</p>
+            <p class="pp-start-lead">Drop red ● and yellow ■ discs into the blue rack on the table. First to line up four — across, down or diagonally — wins. Tap a column to drop; the red button top-right is fullscreen.</p>
           </div>
         </header>
         <div class="pp-modes">
@@ -94,12 +118,14 @@
             <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#2b57c9"/><g><circle cx="35" cy="18" r="9" fill="#0d1b45"/><circle cx="65" cy="18" r="9" fill="#ffcc33"/><circle cx="95" cy="18" r="9" fill="#0d1b45"/><circle cx="125" cy="18" r="9" fill="#0d1b45"/><circle cx="35" cy="45" r="9" fill="#ffcc33"/><circle cx="65" cy="45" r="9" fill="#ff4d5e"/><circle cx="95" cy="45" r="9" fill="#ffcc33"/><circle cx="125" cy="45" r="9" fill="#ff4d5e"/><circle cx="35" cy="72" r="9" fill="#ff4d5e"/><circle cx="65" cy="72" r="9" fill="#ffcc33"/><circle cx="95" cy="72" r="9" fill="#ff4d5e"/><circle cx="125" cy="72" r="9" fill="#ffcc33"/></g><circle cx="24" cy="78" r="9" fill="#ff4d5e"/><text x="24" y="82" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" font-weight="800" fill="#fff">1</text><circle cx="136" cy="78" r="9" fill="#ffcc33"/><text x="136" y="82" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" font-weight="800" fill="#5c4300">2</text></svg>
             <h2 class="pp-mode-title">2 players</h2>
             <p class="pp-mode-text">Red ● against Yellow ■ on the same device, disc by disc.</p>
+            <p class="pp-mode-note">Undo takes back a disc and Hint explains the strongest column. The scoreboard counts wins for the session.</p>
             <button id="btn-duo" class="pp-btn primary" type="button">Play</button>
           </article>
           <article class="pp-mode">
             <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#2b57c9"/><g><circle cx="35" cy="18" r="9" fill="#0d1b45"/><circle cx="65" cy="18" r="9" fill="#0d1b45"/><circle cx="95" cy="18" r="9" fill="#0d1b45"/><circle cx="125" cy="18" r="9" fill="#ffcc33"/><circle cx="35" cy="45" r="9" fill="#ffcc33"/><circle cx="65" cy="45" r="9" fill="#ff4d5e"/><circle cx="95" cy="45" r="9" fill="#0d1b45"/><circle cx="125" cy="45" r="9" fill="#ffcc33"/><circle cx="35" cy="72" r="9" fill="#ff4d5e"/><circle cx="65" cy="72" r="9" fill="#ffcc33"/><circle cx="95" cy="72" r="9" fill="#ff4d5e"/><circle cx="125" cy="72" r="9" fill="#ffcc33"/></g><path d="M64 14a22 22 0 0 1 32 0M70 20a13 13 0 0 1 20 0" fill="none" stroke="#ffe58a" stroke-width="3" stroke-linecap="round"/></svg>
             <h2 class="pp-mode-title">Online</h2>
             <p class="pp-mode-text">Play a friend with a code, or a quick match.</p>
+            <p class="pp-mode-note">Share the code, drop discs in turns, and swap colours for the rematch. A small ping readout sits in the corner.</p>
             <button id="btn-online" class="pp-btn primary" type="button">Play online</button>
           </article>
         </div>

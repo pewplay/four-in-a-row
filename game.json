@@ -1,9 +1,9 @@
 {
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
   "title": "Four in a Row",
-  "description": "Drop red and yellow discs and line up four in a row against a smart computer, a friend or online. Free classic board game to play in your browser.",
-  "about": "Four in a Row is the classic vertical strategy game for two. Players take turns dropping a disc into one of the seven columns, and the disc falls to the lowest free space. The first to line up four discs of their colour horizontally, vertically or diagonally wins.\n\nPlay against the computer at three difficulty levels: Easy makes the occasional mistake, Medium thinks a few moves ahead and Hard plans deep and punishes every slip. You can also pass the device back and forth and play against a friend, or play online with a code or a quick match. Red discs carry a round dot and yellow discs a square, so colour is never the only cue. Your wins, losses and draws against the computer are tracked for each difficulty, and the first move alternates between games.\n\nThe rules take seconds to learn, but setting up a double threat that your opponent cannot block takes real planning.",
-  "howToPlay": "Choose a column to drop your disc; it falls to the lowest empty space. Take turns with your opponent and try to make a line of four of your discs in any direction while blocking theirs. If the board fills up with no line of four, the game is a draw.",
+  "description": "Drop red and yellow discs into the blue rack and line up four in a row against a smart computer, a friend on the same device or online. Free classic board game in your browser, no download.",
+  "about": "Four in a Row is the classic vertical strategy game for two, played on a blue rack standing on a wooden table. Players take turns dropping a disc into one of the seven columns, and the disc falls to the lowest free space. The first to line up four discs of their colour horizontally, vertically or diagonally wins; a full rack is a draw.\n\nPlay against the computer at three difficulty levels: Easy makes the occasional mistake, Medium thinks a few moves ahead and Hard plans deep and punishes every slip. Pick your colour or let the first move alternate between games. You can also pass the device back and forth and play against a friend, or play online with a code or a quick match, colours swapping for the rematch. The scoreboard at the top keeps the session wins for each side, the panel on the left shows the mode and move, and online a small ping readout sits in the corner. Red discs carry a round dot and yellow discs a square, so colour is never the only cue. Undo and a Hint button that explains its suggestion are there when you need them, and the red button opens fullscreen.\n\nThe rules take seconds to learn, but setting up a double threat that your opponent cannot block takes real planning.",
+  "howToPlay": "Tap or click a column (or use the arrow keys and Space, or press 1–7) to drop your disc; it falls to the lowest empty space. Take turns and try to make a line of four of your discs across, down or diagonally while blocking your opponent. The scoreboard counts wins for the session. If the rack fills up with no line of four, the game is a draw.",
   "controls": [
     {
       "input": "Click / Tap",
@@ -30,8 +30,12 @@
       "action": "Suggest a column"
     },
     {
+      "input": "Red button (top-right)",
+      "action": "Enter or leave fullscreen"
+    },
+    {
       "input": "Esc / P",
-      "action": "Pause"
+      "action": "Pause (Esc leaves fullscreen first)"
     }
   ],
   "tips": [
@@ -56,6 +60,14 @@
     {
       "question": "Can I play Four in a Row online?",
       "answer": "Yes. Choose Online to play a friend with a code or find a quick match. Colours swap for the rematch."
+    },
+    {
+      "question": "Does Four in a Row keep score?",
+      "answer": "Yes. The scoreboard at the top counts the games each side has won in this session, across rematches. Against the computer your wins, losses and draws are also saved for each difficulty."
+    },
+    {
+      "question": "Can I play in fullscreen?",
+      "answer": "Yes. Press the red button at the top-right, in the menu or during a game. Press it again, or Esc, to leave fullscreen."
     }
   ],
   "category": "Board",

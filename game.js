@@ -6,7 +6,9 @@
    (Easy depth 2 and sometimes a random disc, Medium depth 4,
    Hard depth 7) and the original window scoring. Against the
    computer the first move alternates from game to game, as before,
-   unless you pick a side. Shell rebuilt on the common PewPlay UI:
+   unless you pick a side. Zero-bar HUD: mode panel top-left, session-wins scoreboard top-centre,
+   red fullscreen top-right, mini ping bottom-left online only.
+   Shell rebuilt on the common PewPlay UI:
    vs Computer (Easy/Medium/Hard), 2 players on one device and
    Online (common lobby, host arbitrates). Four in a Row is
    turn-based, so there is no pewplay-net.js / latency rule 4a and
@@ -79,6 +81,7 @@
   var resultEl = $('result'), hintEl = $('hint'), recordEl = $('record'), boardEl = $('board');
   var hoverRow = $('hover-row');
   var hudTurn = $('hud-turn'), hudScore = $('hud-score'), hudLeft = $('hud-left');
+  var hudModeName = $('hud-mode-name'), pingEl = $('ping'), pingMs = $('ping-ms');
   var undoBtn = $('btn-undo'), hintBtn = $('btn-hint');
 
   /* ---------- state ---------- */
@@ -87,6 +90,7 @@
   var colorChoice = clamp(store('color') === null ? 0 : store('color'), 0, 2);
   var humanColor = 1;               // vs Computer
   var playing = false, paused = false, panelOpen = false, counted = false;
+  var sessionWins = { 1: 0, 2: 0 }, winCounted = false;   // scoreboard, this sitting
   var hintCol = -1, hoverCol = 3, cpuToken = 0, fallingUntil = 0;
   var msgOverride = '', msgUntil = 0;
   function say(text) {
@@ -180,6 +184,7 @@
     if (line || S.moves.length === R * C) {
       S.phase = 'end';
       S.winner = line ? col : -1;
+      if (line && !winCounted) { winCounted = true; sessionWins[col]++; }
       S.winLine = line;
       if (mode === 'cpu' && !counted) {
         counted = true;
@@ -389,6 +394,14 @@
     }
     var reds = 0, yellows = 0;
     v.moves.forEach(function (m) { if (m[1] === 1) reds++; else yellows++; });
+    hudModeName.textContent = mode === 'cpu' ? 'vs Computer · ' + LEVELS[level]
+      : mode === 'duo' ? '2 players' : 'Online';
+    $('sb-name-1').textContent = nameOf(1);
+    $('sb-name-2').textContent = nameOf(2);
+    $('sb-score-1').textContent = sessionWins[1];
+    $('sb-score-2').textContent = sessionWins[2];
+    $('sb-side-1').classList.toggle('turn', v.phase === 'play' && v.turn === 1);
+    $('sb-side-2').classList.toggle('turn', v.phase === 'play' && v.turn === 2);
     hudTurn.textContent = v.phase !== 'play' ? 'Game over'
       : MARKS[v.turn] + ' ' + nameOf(v.turn) + (myTurn() && mode !== 'duo' ? ' — your turn' : ' to play');
     hudScore.textContent = '● ' + reds + ' · ■ ' + yellows + ' discs';
@@ -458,6 +471,7 @@
   });
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
+      if (e.key === 'Escape' && fsElement()) return;   // Esc leaves fullscreen, no pause
       if (panelOpen && paused) { hidePanel(); e.preventDefault(); return; }
       if (playing && !panelOpen) { pauseGame(); e.preventDefault(); }
       return;
@@ -519,7 +533,7 @@
       'Play again', function () {
         hidePanel();
         if (mode === 'online') requestRematch();
-        else startLocal(mode);
+        else startLocal(mode, true);
       },
       'Main menu', openMenu);
   }
@@ -574,7 +588,10 @@
       after(reduced ? 0.01 : 0.6, function () { render(); });
     }
     if (snap.phase === 'play' && panelOpen) hidePanel();   // rematch started
-    if (snap.phase === 'play') { againMe = false; againPeer = false; }
+    if (snap.phase === 'play') { againMe = false; againPeer = false; winCounted = false; }
+    if (snap.phase === 'end' && snap.winner > 0 && !winCounted) {
+      winCounted = true; sessionWins[snap.winner]++;
+    }
     render();
     if (snap.phase === 'end' && !wasEnd) after(reduced ? 0.4 : 1.1, gameOverPanel);
   }
@@ -588,14 +605,15 @@
   function checkRematch() {
     if (!room || !room.isHost || !againMe || !againPeer) return;
     againMe = false; againPeer = false;
-    hidePanel(); counted = false; timers = []; hintCol = -1; hoverCol = 3;
+    hidePanel(); counted = false; winCounted = false; timers = []; hintCol = -1; hoverCol = 3;
     redSlot = 1 - redSlot;               // colours swap, red still first
     resetGame();
     broadcast(); render();
   }
   function startOnline(r) {
     room = r; mode = 'online'; mySlot = r.isHost ? 0 : 1;
-    playing = true; paused = false; counted = false;
+    playing = true; paused = false; counted = false; winCounted = false;
+    sessionWins = { 1: 0, 2: 0 };
     localLock = false; hintCol = -1; hoverCol = 3;
     againMe = false; againPeer = false; timers = [];
     stateSeq = 0; appliedSeq = 0; G = null; waitingShown = false;
@@ -605,6 +623,8 @@
     startEl.classList.add('hidden');
     stageEl.classList.remove('hidden'); hudEl.classList.remove('hidden');
     hidePanel();
+    hudModeName.textContent = 'Online';
+    hudTurn.textContent = 'Stacking the discs…';
     if (r.isHost) {
       resetGame();
       broadcast(); render();
@@ -640,9 +660,10 @@
   }
 
   /* ---------- screens ---------- */
-  function startLocal(m) {
+  function startLocal(m, keepScore) {
     leaveOnline();
-    mode = m; playing = true; paused = false; counted = false; timers = [];
+    mode = m; playing = true; paused = false; counted = false; winCounted = false; timers = [];
+    if (!keepScore) sessionWins = { 1: 0, 2: 0 };
     hintCol = -1; hoverCol = 3; cpuToken++;
     var played = store('played') || 0;
     if (m === 'cpu') {
@@ -729,6 +750,54 @@
   });
   syncSound(); updateRecord();
 
+  /* fullscreen: red button inside the game, also in the menu.
+     iPhone Safari has no element fullscreen: button hidden.
+     If the request is refused (iframe without allowfullscreen) it hides. */
+  var btnFs = $('btn-fullscreen');
+  function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+  function fsSupported() {
+    var el = document.documentElement;
+    return !!((document.fullscreenEnabled || document.webkitFullscreenEnabled) &&
+              (el.requestFullscreen || el.webkitRequestFullscreen));
+  }
+  function syncFs() { btnFs.setAttribute('aria-label', fsElement() ? 'Exit fullscreen' : 'Enter fullscreen'); }
+  if (!fsSupported()) btnFs.classList.add('hidden');
+  document.addEventListener('fullscreenchange', syncFs);
+  document.addEventListener('webkitfullscreenchange', syncFs);
+  btnFs.addEventListener('click', function (e) {
+    e.currentTarget.blur(); sClick();
+    try {
+      var pr;
+      if (fsElement()) pr = document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen();
+      else {
+        var el = document.documentElement;
+        pr = el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen();
+      }
+      if (pr && pr.catch) pr.catch(function () { btnFs.classList.add('hidden'); });
+    } catch (err) { btnFs.classList.add('hidden'); }
+  });
+
+  /* mini ping bottom-left, online only; relay shown honestly */
+  var pingAt = 0;
+  function syncPing(now) {
+    if (!playing || mode !== 'online' || !room) { pingEl.classList.add('hidden'); return; }
+    pingEl.classList.remove('hidden');
+    if (now - pingAt < 2000 || !room.netStats) return;
+    pingAt = now;
+    try {
+      room.netStats().then(function (st) {
+        if (!playing || mode !== 'online') return;
+        if (st && st.rtt != null) {
+          pingMs.textContent = st.rtt + ' ms';
+          pingEl.className = st.rtt <= 100 ? '' : st.rtt <= 200 ? 'warn' : 'bad';
+        } else {
+          pingMs.textContent = 'relay';
+          pingEl.className = 'warn';
+        }
+      }).catch(function () { /* keep last reading */ });
+    } catch (err) { /* keep last reading */ }
+  }
+
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) {
       hiddenSince = performance.now();
@@ -741,6 +810,7 @@
   var last = performance.now();
   function frame(now) {
     requestAnimationFrame(frame);
+    syncPing(now);
     var dt = Math.min(0.1, (now - last) / 1000); last = now;
     if (playing && (!paused || mode === 'online')) {
       for (var i = timers.length - 1; i >= 0; i--) {

@@ -1,9 +1,10 @@
 {
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
   "title": "Four in a Row",
-  "description": "Drop red and yellow discs into the blue rack and line up four in a row against a smart computer, a friend on the same device or online. Free classic board game in your browser, no download.",
-  "about": "Four in a Row is the classic vertical strategy game for two, played on a blue rack standing on a wooden table. Players take turns dropping a disc into one of the seven columns, and the disc falls to the lowest free space. The first to line up four discs of their colour horizontally, vertically or diagonally wins; a full rack is a draw.\n\nPlay against the computer at three difficulty levels: Easy makes the occasional mistake, Medium thinks a few moves ahead and Hard plans deep and punishes every slip. Pick your colour or let the first move alternate between games. You can also pass the device back and forth and play against a friend, or play online with a code or a quick match, colours swapping for the rematch. The scoreboard at the top keeps the session wins for each side, the panel on the left shows the mode and move, and online a small ping readout sits in the corner. Red discs carry a round dot and yellow discs a square, so colour is never the only cue. Undo and a Hint button that explains its suggestion are there when you need them, and the red button opens fullscreen.\n\nThe rules take seconds to learn, but setting up a double threat that your opponent cannot block takes real planning.",
-  "howToPlay": "Tap or click a column (or use the arrow keys and Space, or press 1–7) to drop your disc; it falls to the lowest empty space. Take turns and try to make a line of four of your discs across, down or diagonally while blocking your opponent. The scoreboard counts wins for the session. If the rack fills up with no line of four, the game is a draw.",
+  "seoTitle": "Four in a Row: Free 2 Player Board Game Online",
+  "description": "Four in a Row is a free online classic: drop discs and line up four against a smart computer, a friend on one device or a rival online.",
+  "about": "Four in a Row is the classic vertical strategy game for two, played on a blue rack standing on a wooden table. Players take turns dropping a disc into one of the seven columns, and the disc falls to the lowest free space. The first to line up four discs of their colour horizontally, vertically or diagonally wins; a full rack is a draw.\n\nPlay against the computer at three difficulty levels: Easy makes the occasional mistake, Medium thinks a few moves ahead and Hard plans deep and punishes every slip. Pick your colour or let the first move alternate between games. You can also pass the device back and forth and play against a friend, or play online with a code or a quick match, colours swapping for the rematch. The scoreboard at the top keeps the session wins for each side, and the panel on the left shows the mode and move. Red discs carry a round dot and yellow discs a square, so colour is never the only cue. Undo and a Hint button that explains its suggestion are there when you need them.\n\nThe rules take seconds to learn, but setting up a double threat that your opponent cannot block takes real planning.",
+  "howToPlay": "Four in a Row is a two-player game where you win by lining up four of your discs before your opponent does. Tap or click a column, use the arrow keys and Space, or press 1 to 7 to drop a disc. It falls to the lowest empty space. Players take turns, building their own line while blocking the other.\n\nA line can be horizontal, vertical or diagonal. If the rack fills with no line of four, the game is a draw. The scoreboard counts session wins. Play the computer on Easy, Medium or Hard, a friend on the same device, or online with a code or quick match, where colours swap for rematches. You can pick your colour against the computer or let the first move alternate, and Undo and Hint are available.",
   "controls": [
     {
       "input": "Click / Tap",
@@ -45,6 +46,10 @@
     "Before every move, check whether your opponent already has three in a row."
   ],
   "faq": [
+    {
+      "question": "How do you win at Four in a Row?",
+      "answer": "Line up four discs of your colour across, down or diagonally. A strong plan is to build two threats at once, so your opponent can only block one, while controlling the middle column."
+    },
     {
       "question": "Is Four in a Row free to play?",
       "answer": "Yes. It is free and runs in your browser, with no download or sign-up."
